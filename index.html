@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>3D-просмотр модели</title>
+<style>
+  :root {
+    --bg0: #0a0d14;
+    --bg1: #141a26;
+    --fg: #e8edf7;
+    --muted: #93a0b8;
+    --accent: #6ea8ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: radial-gradient(120% 100% at 50% 0%, var(--bg1) 0%, var(--bg0) 60%, #06080c 100%);
+    color: var(--fg);
+    font: 15px/1.45 "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #app { position: fixed; inset: 0; }
+  canvas { display: block; touch-action: none; }
+
+  header {
+    position: fixed; top: 0; left: 0; right: 0;
+    display: flex; align-items: flex-start; justify-content: space-between;
+    gap: 16px; padding: 18px 20px; pointer-events: none;
+    background: linear-gradient(to bottom, rgba(6,8,12,.72), rgba(6,8,12,0));
+  }
+  h1 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: .2px; }
+  .sub { margin-top: 2px; font-size: 12.5px; color: var(--muted); }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; pointer-events: auto; }
+  button {
+    appearance: none; cursor: pointer;
+    background: rgba(255,255,255,.06);
+    border: 1px solid rgba(255,255,255,.14);
+    color: var(--fg);
+    padding: 8px 12px; border-radius: 10px;
+    font: inherit; font-size: 13px;
+    backdrop-filter: blur(8px);
+    transition: background .15s, border-color .15s, transform .06s;
+  }
+  button:hover { background: rgba(110,168,255,.16); border-color: rgba(110,168,255,.45); }
+  button:active { transform: translateY(1px); }
+  button[aria-pressed="true"] { background: rgba(110,168,255,.24); border-color: rgba(110,168,255,.7); }
+  .seg { display: inline-flex; }
+  .seg button { border-radius: 0; }
+  .seg button + button { margin-left: -1px; }
+  .seg button:first-child { border-radius: 10px 0 0 10px; }
+  .seg button:last-child { border-radius: 0 10px 10px 0; }
+  .seg button[aria-pressed="true"] { position: relative; z-index: 1; }
+
+  footer {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    display: flex; justify-content: space-between; gap: 12px;
+    padding: 14px 20px; font-size: 12.5px; color: var(--muted);
+    pointer-events: none;
+    background: linear-gradient(to top, rgba(6,8,12,.72), rgba(6,8,12,0));
+  }
+  #stats { font-variant-numeric: tabular-nums; }
+
+  #loader {
+    position: fixed; inset: 0; display: grid; place-items: center;
+    background: rgba(6,8,12,.86); z-index: 10; transition: opacity .35s;
+  }
+  #loader.done { opacity: 0; pointer-events: none; }
+  .box { width: min(420px, 82vw); text-align: center; }
+  .box .name { font-size: 13px; color: var(--muted); margin-bottom: 12px; word-break: break-all; }
+  .bar { height: 4px; border-radius: 999px; background: rgba(255,255,255,.1); overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, #4f8cff, #8fd0ff); transition: width .2s; }
+  .msg { margin-top: 14px; font-size: 13px; color: var(--muted); }
+  .msg.error { color: #ff9a9a; }
+  @media (max-width: 620px) {
+    header { padding: 14px 14px; flex-direction: column; align-items: stretch; gap: 10px; }
+    .toolbar { justify-content: flex-start; }
+    h1, .sub { white-space: nowrap; }
+    .sub { overflow: hidden; text-overflow: ellipsis; }
+    h1 { font-size: 14px; }
+    .sub { font-size: 11.5px; }
+    button { padding: 7px 10px; font-size: 12px; }
+    footer { padding: 12px 14px; font-size: 11.5px; }
+  }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<header>
+  <div>
+    <h1 id="title">3D-сцена</h1>
+    <div class="sub" id="subtitle">Перетащите свой .fbx или .glb в окно</div>
+  </div>
+  <div class="toolbar">
+    <div class="seg" role="group" aria-label="Версия модели">
+      <button id="btn-full" aria-pressed="true">Trellis 2</button>
+      <button id="btn-preview" aria-pressed="false">FBX-превью</button>
+    </div>
+    <button id="btn-rotate" aria-pressed="true">Авто-вращение</button>
+    <button id="btn-wire">Каркас</button>
+    <button id="btn-reset">Сброс камеры</button>
+    <button id="btn-shot">Скриншот</button>
+  </div>
+</header>
+
+<footer>
+  <div>ЛКМ — вращать · колесо — масштаб · ПКМ — сдвинуть</div>
+  <div id="stats"></div>
+</footer>
+
+<div id="loader">
+  <div class="box">
+    <div class="name" id="load-name">model.fbx</div>
+    <div class="bar"><i id="load-bar"></i></div>
+    <div class="msg" id="load-msg">Загружаю модель…</div>
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/three.module.js",
+    "three/addons/": "./vendor/three/addons/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/RoomEnvironment.js';
+
+const app = document.getElementById('app');
+const loaderEl = document.getElementById('loader');
+const barEl = document.getElementById('load-bar');
+const msgEl = document.getElementById('load-msg');
+const nameEl = document.getElementById('load-name');
+const statsEl = document.getElementById('stats');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = false;
+app.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x0a0d14, 12, 60);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.55;
+
+const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.01, 5000);
+camera.position.set(3, 2.2, 4.2);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.075;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.9;
+controls.minDistance = 0.15;
+controls.maxDistance = 200;
+controls.maxPolarAngle = Math.PI * 0.92;
+
+const hemi = new THREE.HemisphereLight(0xbcd3ff, 0x1b1f28, 1.15);
+scene.add(hemi);
+
+const key = new THREE.DirectionalLight(0xffffff, 2.6);
+key.position.set(4, 7, 5);
+scene.add(key);
+
+const fill = new THREE.DirectionalLight(0x9fc2ff, 1.1);
+fill.position.set(-6, 3, -4);
+scene.add(fill);
+
+const rim = new THREE.DirectionalLight(0xffe0b8, 1.4);
+rim.position.set(-2, 4, -6);
+scene.add(rim);
+
+const world = new THREE.Group();
+scene.add(world);
+
+const grid = new THREE.GridHelper(10, 20, 0x2c3a52, 0x1b2434);
+grid.material.transparent = true;
+grid.material.opacity = 0.75;
+scene.add(grid);
+
+const blobCanvas = document.createElement('canvas');
+blobCanvas.width = blobCanvas.height = 256;
+{
+  const g = blobCanvas.getContext('2d');
+  const grad = g.createRadialGradient(128, 128, 4, 128, 128, 128);
+  grad.addColorStop(0, 'rgba(0,0,0,0.62)');
+  grad.addColorStop(0.45, 'rgba(0,0,0,0.28)');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 256, 256);
+}
+const blobTexture = new THREE.CanvasTexture(blobCanvas);
+blobTexture.colorSpace = THREE.SRGBColorSpace;
+const blobShadow = new THREE.Mesh(
+  new THREE.PlaneGeometry(1, 1),
+  new THREE.MeshBasicMaterial({ map: blobTexture, transparent: true, depthWrite: false, opacity: 0.9 })
+);
+blobShadow.rotation.x = -Math.PI / 2;
+blobShadow.renderOrder = -1;
+scene.add(blobShadow);
+
+let model = null;
+let wireframe = false;
+let home = null;
+let snapshot = { tris: 0, meshes: 0, mats: 0 };
+
+function setProgress(p, text) {
+  barEl.style.width = `${Math.round(p * 100)}%`;
+  if (text) msgEl.textContent = text;
+}
+
+function fail(text) {
+  msgEl.textContent = text;
+  msgEl.classList.add('error');
+  loaderEl.classList.remove('done');
+}
+
+function frameModel(object) {
+  object.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(object);
+  if (!box.isEmpty()) {
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const radius = Math.max(size.length() * 0.5, 1e-4);
+    const fovV = THREE.MathUtils.degToRad(camera.fov);
+    const fovH = 2 * Math.atan(Math.tan(fovV * 0.5) * camera.aspect);
+    const fov = Math.min(fovV, fovH);
+    const dist = radius / Math.sin(fov * 0.5) * 1.05;
+
+    home = {
+      target: center.clone(),
+      pos: center.clone().add(new THREE.Vector3(0.55, 0.42, 1).normalize().multiplyScalar(dist))
+    };
+    controls.target.copy(home.target);
+    camera.position.copy(home.pos);
+    camera.near = Math.max(radius / 500, 0.001);
+    camera.far = radius * 200;
+    camera.updateProjectionMatrix();
+    controls.minDistance = radius * 0.12;
+    controls.maxDistance = radius * 14;
+
+    blobShadow.scale.set(radius * 4.4, radius * 4.4, 1);
+    blobShadow.position.set(center.x, box.min.y + radius * 0.0015, center.z);
+
+    const gridSize = radius * 3.2;
+    grid.scale.setScalar(gridSize / 10);
+    grid.position.set(center.x, box.min.y, center.z);
+
+    key.position.set(center.x + radius * 4, box.max.y + radius * 4, center.z + radius * 4);
+    key.target.position.copy(center);
+    key.target.updateMatrixWorld();
+    scene.add(key.target);
+
+    scene.fog.near = radius * 4;
+    scene.fog.far = radius * 26;
+  }
+}
+
+function countScene(root) {
+  let tris = 0, meshes = 0;
+  const mats = new Set();
+  root.traverse((o) => {
+    if (o.isMesh) {
+      meshes++;
+      const g = o.geometry;
+      if (g) {
+        const count = g.index ? g.index.count : (g.attributes.position ? g.attributes.position.count : 0);
+        tris += Math.floor(count / 3);
+      }
+      const m = o.material;
+      (Array.isArray(m) ? m : [m]).forEach((mm) => { if (mm) mats.add(mm.uuid); });
+    }
+  });
+  return { tris, meshes, mats: mats.size };
+}
+
+function disposeObject(root) {
+  root.traverse((o) => {
+    if (o.isMesh) {
+      o.geometry?.dispose();
+      const m = o.material;
+      (Array.isArray(m) ? m : [m]).forEach((mm) => { if (mm) { mm.map?.dispose?.(); mm.dispose?.(); } });
+    }
+  });
+}
+
+function applyMaterialSettings(root) {
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    o.frustumCulled = false;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    mats.forEach((m) => {
+      if (!m) return;
+      m.side = THREE.FrontSide;
+      if (m.transparent && m.opacity >= 0.999) m.transparent = false;
+      m.needsUpdate = true;
+    });
+  });
+}
+
+function setWireframe(on) {
+  wireframe = on;
+  if (!model) return;
+  model.traverse((o) => {
+    if (!o.isMesh) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    mats.forEach((m) => { if (m) m.wireframe = on; });
+  });
+}
+
+function adopt(object, label) {
+  if (model) {
+    world.remove(model);
+    disposeObject(model);
+  }
+  model = object;
+  adopt.animations = object.animations || [];
+  world.add(model);
+  applyMaterialSettings(model);
+  setWireframe(wireframe);
+  frameModel(model);
+  snapshot = countScene(model);
+  statsEl.textContent = `${snapshot.tris.toLocaleString('ru-RU')} треуг. · ${snapshot.meshes} меш. · ${snapshot.mats} мат.`;
+  nameEl.textContent = label;
+  document.getElementById('subtitle').textContent = label;
+  document.title = `${label} — 3D-просмотр`;
+}
+
+function isGlb(url, name) {
+  const probe = (name || url || '').toLowerCase();
+  return probe.endsWith('.glb') || probe.endsWith('.gltf');
+}
+
+function loadModel(url, label, { buffer = null, fileName = '' } = {}) {
+  const glb = isGlb(url, fileName || (typeof url === 'string' ? url : ''));
+
+  return new Promise((resolve, reject) => {
+    loaderEl.classList.remove('done');
+    msgEl.classList.remove('error');
+    msgEl.textContent = 'Загружаю модель…';
+    nameEl.textContent = label;
+    setProgress(0.02);
+
+    const onProgress = (e) => {
+      if (e.lengthComputable) {
+        setProgress(Math.max(0.02, Math.min(0.95, e.loaded / e.total)), 'Загружаю модель…');
+      }
+    };
+    const onDone = (result) => {
+      const obj = result.scene || result;
+      if (result.animations) obj.animations = result.animations;
+      setProgress(0.96);
+      try {
+        adopt(obj, label);
+        setProgress(1);
+        msgEl.textContent = 'Готово';
+        requestAnimationFrame(() => loaderEl.classList.add('done'));
+        resolve(obj);
+      } catch (err) {
+        reject(err);
+      }
+    };
+    const onErr = (err) => reject(err);
+
+    const loader = glb ? new GLTFLoader() : new FBXLoader();
+    if (buffer) {
+      try { loader.parse(buffer, '', onDone, onErr); } catch (e) { onErr(e); }
+    } else {
+      loader.load(url, onDone, onProgress, onErr);
+    }
+  });
+}
+
+document.getElementById('btn-rotate').addEventListener('click', (e) => {
+  controls.autoRotate = !controls.autoRotate;
+  e.currentTarget.setAttribute('aria-pressed', String(controls.autoRotate));
+});
+
+document.getElementById('btn-wire').addEventListener('click', (e) => {
+  setWireframe(!wireframe);
+  e.currentTarget.setAttribute('aria-pressed', String(wireframe));
+});
+
+document.getElementById('btn-reset').addEventListener('click', () => {
+  if (!home) return;
+  controls.target.copy(home.target);
+  camera.position.copy(home.pos);
+  controls.update();
+});
+
+let dragDepth = 0;
+document.addEventListener('dragover', (e) => { e.preventDefault(); dragDepth++; });
+document.addEventListener('dragleave', (e) => { e.preventDefault(); dragDepth = Math.max(0, dragDepth - 1); });
+document.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  const file = e.dataTransfer?.files?.[0];
+  if (!file) return;
+  if (!/\.(fbx|glb|gltf)$/i.test(file.name)) {
+    fail('Поддерживаются .fbx, .glb и .gltf.');
+    return;
+  }
+  try {
+    const buf = await file.arrayBuffer();
+    await loadModel(null, file.name, { buffer: buf, fileName: file.name });
+  } catch (err) {
+    console.error(err);
+    fail('Не удалось прочитать этот файл.');
+  }
+});
+
+function onResize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+window.addEventListener('resize', onResize);
+onResize();
+
+const clock = new THREE.Clock();
+let frames = 0, acc = 0, fps = 0, animations = [], mixer = null;
+const fpsEl = statsEl;
+
+renderer.setAnimationLoop(() => {
+  const dt = clock.getDelta();
+  controls.update(dt);
+  if (mixer) mixer.update(dt);
+  renderer.render(scene, camera);
+
+  frames++; acc += dt;
+  if (acc >= 0.5) {
+    fps = frames / acc;
+    frames = 0; acc = 0;
+    if (snapshot.tris) {
+      statsEl.textContent = `${snapshot.tris.toLocaleString('ru-RU')} треуг. · ${snapshot.meshes} меш. · ${fps.toFixed(0)} fps`;
+    }
+  }
+});
+
+const MODELS = {
+  full: { url: './model_full.glb', label: 'Сцена · Trellis 2', btn: 'btn-full' },
+  preview: { url: './model.fbx', label: 'Сцена · FBX-превью', btn: 'btn-preview' }
+};
+
+function setVersion(id) {
+  const chosen = MODELS[id] || MODELS.full;
+  Object.values(MODELS).forEach((m) => {
+    document.getElementById(m.btn)?.setAttribute('aria-pressed', String(m === chosen));
+  });
+  loadModel(chosen.url, chosen.label).catch((err) => {
+    console.error('viewport load failed', err);
+    fail('Не удалось загрузить модель.');
+  });
+}
+
+Object.entries(MODELS).forEach(([id, m]) => {
+  document.getElementById(m.btn)?.addEventListener('click', () => setVersion(id));
+});
+
+document.getElementById('btn-shot').addEventListener('click', () => {
+  renderer.render(scene, camera);
+  const link = document.createElement('a');
+  link.href = renderer.domElement.toDataURL('image/png');
+  link.download = 'scene.png';
+  link.click();
+});
+
+setVersion(new URLSearchParams(location.search).get('v') === 'preview' ? 'preview' : 'full');
+
+window.__viewer = {
+  get scene() { return scene; },
+  get model() { return model; },
+  renderer, camera, controls, THREE
+};
+</script>
+</body>
+</html>
